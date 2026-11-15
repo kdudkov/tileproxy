@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/gofiber/fiber/v3"
 	"gopkg.in/yaml.v3"
 
 	"github.com/kdudkov/tileproxy/pkg/model"
@@ -162,7 +163,7 @@ func (app *App) Run() {
 	app.logger.Info("listening on " + app.addr)
 
 	go func() {
-		if err := http.Listen(app.addr); err != nil {
+		if err := http.Listen(app.addr, fiber.ListenConfig{DisableStartupMessage: true}); err != nil {
 			panic(err)
 		}
 	}()

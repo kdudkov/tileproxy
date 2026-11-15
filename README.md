@@ -14,6 +14,11 @@ example:
 tileserver -addr :8080 -files ./files -cache ./cache
 ```
 
+`GET /tilejson` returns a JSON array of TileJSON 3.0.0 objects for the current
+layers, sorted by name (`[]` when no layers are loaded). Each object includes
+`name`, `tiles` (an absolute URL template), `minzoom`, `maxzoom`, and `scheme: "xyz"`.
+The tile endpoint handles conversion for TMS sources.
+
 Open `/map`, click **Нарисовать полигон**, and place vertices on the map.
 Click the first vertex or **Завершить** to close the contour. Invalid edges or edits are rejected;
 use **Удалить последнюю точку** to correct a draft. Drag a vertex to move it,

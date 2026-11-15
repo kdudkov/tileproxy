@@ -6,13 +6,14 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
-	"github.com/gofiber/fiber/v2"
-	"github.com/gofiber/fiber/v2/middleware/cors"
-	"github.com/gofiber/fiber/v2/middleware/filesystem"
-	"github.com/gofiber/fiber/v2/middleware/logger"
-	"github.com/gofiber/fiber/v2/middleware/redirect"
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/cors"
+	"github.com/gofiber/fiber/v3/middleware/logger"
+	"github.com/gofiber/fiber/v3/middleware/redirect"
+	"github.com/gofiber/fiber/v3/middleware/static"
 	"github.com/gofiber/template/html/v2"
 
 	"github.com/kdudkov/tileproxy/pkg/model"
@@ -29,9 +30,7 @@ func NewHttp(app *App) *fiber.App {
 	engine.Delims("[[", "]]")
 
 	f := fiber.New(fiber.Config{
-		DisableStartupMessage: true,
-		EnablePrintRoutes:     false,
-		Views:                 engine,
+		Views: engine,
 	})
 
 	f.Use(logger.New(logger.Config{
@@ -39,7 +38,7 @@ func NewHttp(app *App) *fiber.App {
 	}))
 
 	f.Use(cors.New(cors.Config{
-		AllowOrigins: "*",
+		AllowOrigins: []string{"*"},
 	}))
 
 	f.Use(redirect.New(redirect.Config{
@@ -51,18 +50,18 @@ func NewHttp(app *App) *fiber.App {
 
 	f.Get("/", getIndexHandler(app))
 	f.Get("/layers", getLayersHandler(app))
+	f.Get("/tilejson", getTileJSONHandler(app))
 	f.Get("/tiles/:name/:zoom/:x/:y", getTileHandler(app))
 
-	f.Use("/static", filesystem.New(filesystem.Config{
-		Root:       http.FS(embedDirStatic),
-		PathPrefix: "static",
+	f.Use("/static", static.New("static", static.Config{
+		FS: embedDirStatic,
 	}))
 
 	return f
 }
 
-func getIndexHandler(app *App) func(c *fiber.Ctx) error {
-	return func(c *fiber.Ctx) error {
+func getIndexHandler(app *App) fiber.Handler {
+	return func(c fiber.Ctx) error {
 		d := fiber.Map{
 			"version": getVersion(),
 			"layers":  app.getLayers(c.BaseURL()),
@@ -72,9 +71,27 @@ func getIndexHandler(app *App) func(c *fiber.Ctx) error {
 	}
 }
 
-func getLayersHandler(app *App) func(c *fiber.Ctx) error {
-	return func(c *fiber.Ctx) error {
+func getLayersHandler(app *App) fiber.Handler {
+	return func(c fiber.Ctx) error {
 		return c.JSON(app.getLayers(c.BaseURL()))
+	}
+}
+
+func getTileJSONHandler(app *App) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		layers := app.getLayers(c.BaseURL())
+		result := make([]fiber.Map, 0, len(layers))
+		for _, layer := range layers {
+			result = append(result, fiber.Map{
+				"tilejson": "3.0.0",
+				"name":     layer["name"],
+				"tiles":    []any{layer["url"]},
+				"minzoom":  layer["min_zoom"],
+				"maxzoom":  layer["max_zoom"],
+				"scheme":   "xyz",
+			})
+		}
+		return c.JSON(result)
 	}
 }
 
@@ -100,22 +117,22 @@ func (app *App) getLayers(base string) []map[string]any {
 	return r
 }
 
-func getTileHandler(app *App) func(c *fiber.Ctx) error {
-	return func(c *fiber.Ctx) error {
+func getTileHandler(app *App) fiber.Handler {
+	return func(c fiber.Ctx) error {
 		var err error
 		var zoom, x, y int
 
 		name, _ := url.QueryUnescape(c.Params("name"))
 
-		if zoom, err = c.ParamsInt("zoom"); err != nil {
+		if zoom, err = strconv.Atoi(c.Params("zoom")); err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "error: invalid zoom value")
 		}
 
-		if x, err = c.ParamsInt("x"); err != nil {
+		if x, err = strconv.Atoi(c.Params("x")); err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "error: invalid x value")
 		}
 
-		if y, err = c.ParamsInt("y"); err != nil {
+		if y, err = strconv.Atoi(c.Params("y")); err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "error: invalid y value")
 		}
 
@@ -126,7 +143,7 @@ func getTileHandler(app *App) func(c *fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusNotFound, fmt.Sprintf("layer %s is not found", name))
 		}
 
-		ct, data, err := layer.GetTile(c.Context(), zoom, x, y)
+		ct, data, err := layer.GetTile(c.RequestCtx(), zoom, x, y)
 
 		if err != nil {
 			app.logger.Error("error getting tile", "error", err)
