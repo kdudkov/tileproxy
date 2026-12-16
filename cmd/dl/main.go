@@ -17,10 +17,11 @@ import (
 	"sync"
 	"text/tabwriter"
 
-	"github.com/kdudkov/tileproxy/pkg/model"
 	"github.com/schollz/progressbar/v3"
 	"gopkg.in/yaml.v3"
 	_ "modernc.org/sqlite"
+
+	"github.com/kdudkov/tileproxy/pkg/model"
 )
 
 func loadSource(config, cacheDir, key string) (model.Source, error) {

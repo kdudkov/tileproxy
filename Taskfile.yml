@@ -2,32 +2,35 @@ version: '3'
 
 vars:
   GIT_VERSION:
-    sh: git describe --always --tags --dirty
+    sh: git describe --always --tags --dirty || echo "unknown"
   GIT_COMMIT:
-    sh: git rev-parse HEAD
+    sh: git rev-parse HEAD || echo "unknown"
   GIT_BRANCH:
-    sh: git branch --show-current
-  LD: "-s -X main.version={{.GIT_VERSION}} -X main.commit={{.GIT_COMMIT}} -X 'main.date={{now | date \"02.01.2006 15:04\"}}'"
+    sh: git branch --show-current || echo ""
+  GIT_LAST_TAG:
+    sh: git describe --tags --abbrev=0 || echo ""
+  MODULE:
+    sh: go list -m
+  LD: "-s -w -X main.version={{.GIT_VERSION}} -X main.commit={{.GIT_COMMIT}} -X 'main.date={{now | date \"02.01.2006 15:04\"}}'"
   L: "{{\"{{\"}}"
   R: "{{\"}}\"}}"
-
+  BUILD_DIR: dist
+  
 tasks:
   default:
-    deps: [ precommit ]
-
-  tools:
-    desc: Install development tools
     cmds:
-      - go install golang.org/x/tools/cmd/goimports@latest
+      - task: precommit
 
   clean:
-    desc: Clean dist directory
+    desc: Clean {{ .BUILD_DIR }} directory
+    run: once
     cmds:
-      - mkdir -p dist
-      - rm -rf dist/* || true
+      - mkdir -p "{{ .BUILD_DIR }}"
+      - rm -rf "{{ .BUILD_DIR }}/*" || true
 
-  dep:
+  deps:
     desc: Tidy go modules
+    deps: [ clean ]
     cmds:
       - go mod tidy
 
@@ -35,26 +38,26 @@ tasks:
     desc: Update dependencies
     cmds:
       - rm go.sum || true
-      - go get -u ./...
+      - go get -u all
       - go mod tidy
 
   test:
     desc: Run tests
-    deps: [ dep ]
+    deps: [ deps ]
     cmds:
       - go test ./...
 
   test:verbose:
     desc: Run tests
-    deps: [ dep ]
+    deps: [ deps ]
     cmds:
-      - SQL_DEBUG=1 go test -v ./...
+      - go test -v ./...
 
   build:
     desc: Build the application
-    deps: [ clean, dep ]
+    deps: [ deps ]
     cmds:
-      - CGO_ENABLED=0 go build -ldflags "{{.LD}}" -o dist/ ./cmd/...
+      - go build -trimpath -ldflags "{{.LD}}" -o {{ .BUILD_DIR }}/ ./cmd/...
 
   lint:
     desc: Run golangci-lint
@@ -73,20 +76,33 @@ tasks:
     desc: Format code
     cmds:
       - gofmt -s -w .
-      - goimports -w  .
+      - go tool goimports -w -local={{.MODULE}} .
 
   precommit:
+    deps: [ deps, format ]
     cmds:
-      - task: format
-      - task: lint:new
       - task: test
+      - task: lint:new
+
+  build-target:
+    internal: true
+    env:
+      CGO_ENABLED: "0"
+      GOOS: "{{.OS}}"
+      GOARCH: "{{.ARCH}}"
+    cmds:
+      - go build -trimpath -ldflags="{{.LD}}" -o {{.BUILD_DIR}}/{{.OS}}_{{.ARCH}}/ ./...
+
+  build-matrix:
+    internal: true
+    deps:
+      - task: build-target
+        vars: { OS: linux, ARCH: amd64 }
+      - task: build-target
+        vars: { OS: darwin, ARCH: arm64 }
 
   gox:
     desc: Cross-compile for multiple platforms
-    deps: [ clean, dep ]
+    deps: [deps]
     cmds:
-      - GOARM=6 gox --osarch="linux/amd64 windows/amd64 darwin/arm64" -output 'dist/{{.L}}.OS{{.R}}_{{.L}}.Arch{{.R}}/{{.L}}.Dir{{.R}}' -ldflags "{{.LD}}" ./cmd/...
-
-  run:
-    deps: [ dep ]
-    cmd: go run ./cmd/tileserver/...
+      - task: build-matrix
